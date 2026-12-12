@@ -39,8 +39,8 @@ Copy `oled-shift.lua` into your mpv scripts folder:
 | ------------------------ | ------- | ----------- |
 | `range`                  | `100`   | Maximum distance from center in pixels, never goes off-screen if the range is too big. `0` changes direction at the screen edge instead. |
 | `interval`               | `30`    | Seconds between 1-pixel steps. `0` disables dynamic shifting and only picks a new random offset at the start of every file. |
-| `start_centered`         | `no`    | Start the first file at the center instead of a random offset, subsequent files in a playlist keep the offset of the previous file. Don't combine with `INTERVAL = 0`, since nothing would ever move. |
-| `start_random_direction` | `no`    | Pick a random starting direction for the first file instead of shifting towards the center first, even if it's near the edge of the range. Always random if `START_CENTERED` is `true`. |
+| `start_centered`         | `no`    | Start the first file at the center instead of at a random offset, subsequent files in a playlist keep the offset and direction of the previous file. Don't combine with `INTERVAL = 0`, since nothing would ever move. |
+| `start_random_direction` | `no`    | Pick a random starting direction for the first file instead of always starting with shifting towards the center. `yes` might wear oled pixels slightly more evenly over a long time. `no` is less annoying to use because it avoids spending too much time near one side. Always random if `START_CENTERED` is `true`. |
 
 Or add `script-opts-append=oled-shift-range=100` for example to your `mpv.conf` if you only want to change one thing.
 
