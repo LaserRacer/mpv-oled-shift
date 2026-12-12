@@ -51,7 +51,6 @@ start_centered=no
 # no might have have a smoother gradient of wear, theoretically, and is less annoying to use imo.
 # Always picks a random direction if start_centered=yes.
 start_random_direction=no
-
 ```
 Or add `script-opts-append=oled-shift-range=100` for example to your `mpv.conf` if you only want to change one thing.
 
