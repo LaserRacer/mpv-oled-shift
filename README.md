@@ -67,5 +67,8 @@ mpv's `video-align-x` / `video-align-y` properties position the video inside the
 
 ## Disclaimer
 
-I'm not a developer, this all mostly vibe coded.
+
 I've only tested it on Linux with a 3440x1440 monitor horizontally and a 1440p monitor vertically.
+
+I'm not a developer, this all mostly vibe coded for personal use, since no one else has made something similar AFAIK.
+I decided to share it in case other OLED users find it useful, at least it's better than nothing.
