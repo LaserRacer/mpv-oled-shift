@@ -15,7 +15,7 @@ When watching 16:9 videos on a "21:9" ultrawide monitor, 21:9 on a 16:9, or 4:3 
 - Remembers position across videos in a playlist, so there are no dramatic jumps between episodes.
 - Works when switching between fullscreen, maximized, and windowed (Disabled when the window has the same aspect ratio as the video.)
 - Moves by a single pixel at a time at a fixed pace, so a 4:3 and a 16:9 video drift by the same amount.
-- Starts at a random position, heading toward the center, passes it, then bounces between `-range` and `+range`.
+- Starts at a random position, heading toward the center (can be disabled), passes it, then bounces between `-range` and `+range`.
 - Never moves the video off-screen. If the black bars are narrower than `range`, it bounces at the screen edge instead. (Set `range=0` to always bounce between the screen edges.)
 - Manual moves are respected. Does not interfere with Ctrl+drag or Alt+Backspace (Alt+arrow keys change `video-pan-x/y`, which this script doesn't track.)
 
@@ -33,14 +33,31 @@ Copy `oled-shift.lua` into your mpv scripts folder:
 (Optional) Create `script-opts/oled-shift.conf` in the same mpv config folder:
 
 ```
-range=100 # Maximum distance from center, in pixels, range=0 removes the limit.
-interval=30 # Seconds
+# Maximum distance from center in pixels, never goes off-screen if range is too big.
+# Use range=0 to change direction at screen edge instead.
+range=100
+
+# In seconds, test with 0.1 when adjusting range.
+# interval=0 disables dynamic shifting and picks a new random offset at the start of every file.
+interval=30
+
+# Starting position of the first file, subsequent files in a playlist keep the offset of the previous file.
+# Accepts yes/no, don't use yes with interval=0.
+start_centered=no
+
+# Don't shift towards the center first, pick a random direction instead, even if it's near the edge of range.
+# The video might stick around on one side for a long time if range or interval is too high.
+# yes might have more even wear of oled pixels at the edge of the video within the set range.
+# no might have have a smoother gradient of wear, theoretically, and is less annoying to use imo.
+# Always picks a random direction if start_centered=yes.
+start_random_direction=no
+
 ```
-Or add `script-opts-append=oled-shift-range=100` for example to your `mpv.conf`.
+Or add `script-opts-append=oled-shift-range=100` for example to your `mpv.conf` if you only want to change one thing.
 
-One full sweep takes `2 x range x interval` seconds. With the defaults that is 100 minutes, around the average length of a movie.
+One full sweep of the range takes `2 x range x interval` seconds. With the defaults that is 100 minutes, around the average length of a movie.
 
-To test how it works at an increased speed, run: `mpv --script-opts=oled-shift-interval=0.1 video.mkv` (you can use `--idle` instead to drag and drop a file)
+To test how it works, run: `mpv --script-opts=oled-shift-interval=0.1 video.mkv` (you can use `--idle` instead  of `video.mkv` to drag and drop a file instead)
 
 ## How it works
 
@@ -48,4 +65,4 @@ mpv's `video-align-x` / `video-align-y` properties position the video inside the
 
 ## Disclaimer
 
-I'm not a developer, this all mostly vibe coded, i've only tested it on linux with a 3440x1440 monitor and gone through several iterations of the script to cover some edge cases.
+I'm not a developer, this all mostly vibe coded. I've only tested it on Linux with a 3440x1440 monitor horizontally and a 1440p monitor vertically.
