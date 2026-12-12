@@ -7,6 +7,8 @@ this script moves the video 1 pixel at a time so the edges of the black bars don
 
 (This script does nothing if you're watching a video with the same aspect ratio as your monitor, like 16:9 videos on a 16:9 screen.)
 
+[There's also oled-shift-userscript for watching Youtube videos in a browser.](https://github.com/LaserRacer/oled-shift-userscript)
+
 ## Features
 
 - Shifts horizontally (pillarbox) or vertically (letterbox).
