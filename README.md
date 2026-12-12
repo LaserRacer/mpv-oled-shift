@@ -30,7 +30,7 @@ Copy `oled-shift.lua` into your mpv scripts folder:
 
 ## Configuration
 
-(Optional) Create `script-opts/oled-shift.conf` in the same mpv config folder:
+(Optional) Create `mpv/script-opts/oled-shift.conf` in the same mpv config folder:
 
 ```
 # Maximum distance from center in pixels, never goes off-screen if range is too big.
