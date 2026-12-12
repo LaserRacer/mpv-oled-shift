@@ -1,39 +1,52 @@
 -- oled-shift.lua
 -- Slowly walks the video 1 pixel per step along each axis that has free
 -- space (pillarbars horizontally, letterbars vertically), bouncing between
--- +/- range pixels from center, or the screen edge if that comes first
--- (range=0 means no limit: always bounce between the screen edges).
+-- +/- range pixels from center, or the screen edge if that comes first.
 -- Spreads out the static bars/edges of non-native-aspect video on OLED
--- displays. Each axis starts at a random off-center position, heading
--- toward the center (first file only). Manual moves (Ctrl+drag,
--- Alt+Backspace) become the new position and the sweep restarts from
--- there, even if that position is beyond range.
+-- displays. The timer only runs while there is room to move, so video with
+-- a native aspect ratio costs nothing.
 --
--- Options (script-opts/oled-shift.conf):
---   enabled=yes   master switch
---   range=100     max distance from center in pixels, each direction
---                 (0 = no limit, bounce between the screen edges)
---   interval=30   seconds between 1-pixel steps
+-- Options (script-opts/oled-shift.conf, or in mpv.conf as
+-- script-opts-append=oled-shift-<name>=<value>):
+--   range=100                    max distance from center in pixels, each
+--                                direction (0 = no limit: change direction at screen edges)
+--   interval=30                  seconds between 1-pixel steps
+--                                (0 = no dynamic shifting, but new start
+--                                position for every file)
+--   start_centered=no            start at the center instead of a random
+--                                position
+--   start_random_direction=no    head in a random direction first instead
+--                                of toward the center at the start
 
 local options = require 'mp.options'
 
 local opts = {
-    enabled  = true,
-    range    = 100,
-    interval = 30,
+    range                  = 100,
+    interval               = 30,
+    start_centered         = false,
+    start_random_direction = false,
 }
 options.read_options(opts, "oled-shift")
 
+-- mpv stores video-align as a 32-bit float, so the value read back differs
+-- slightly from the value we wrote. This is far above that rounding error
+-- and far below a one-pixel manual move.
+local ALIGN_EPSILON = 1e-6
+
 math.randomseed(os.time() + math.floor(mp.get_time() * 1000))
 
--- One entry per axis. m1/m2 are the osd-dimensions margins on each side.
-local function new_axis(prop, m1, m2)
+local shifting = opts.interval > 0
+
+-- One entry per axis. The margins are the osd-dimensions fields on each side.
+local function new_axis(align_prop, margin1, margin2)
     return {
-        prop = prop, m1 = m1, m2 = m2,
-        dir = 1,                  -- set when the start position is chosen
-        offset = 0,               -- current offset from center, in pixels
-        start_pending = true,     -- true until the random start is chosen
-        last_written = mp.get_property_number(prop, 0),
+        align_prop = align_prop,
+        margin1 = margin1,
+        margin2 = margin2,
+        offset = 0,              -- current offset from center, in pixels
+        dir = 1,                 -- shift direction: -1 or 1
+        start_pending = true,    -- true until the start position is chosen
+        last_written = mp.get_property_number(align_prop, 0),
     }
 end
 
@@ -42,131 +55,182 @@ local axes = {
     new_axis("video-align-y", "mt", "mb"),
 }
 
--- Maximum distance from center for an axis whose free space has half-width
--- `half`: the configured range, or the screen edge if that comes first.
--- range <= 0 disables the limit, leaving only the screen edge.
-local function range_limit(half)
-    if opts.range <= 0 then return half end
-    return math.min(opts.range, half)
+local function random_sign()
+    return (math.random() < 0.5) and -1 or 1
 end
 
--- Free space (in pixels) along an axis, as the video is actually drawn
--- (panscan, zoom and window size included). 0 if there is no room.
-local function free_pixels(a)
+-- Limits x to the range -limit .. limit.
+local function clamp(x, limit)
+    return math.max(-limit, math.min(limit, x))
+end
+
+-- Room to move on an axis, as the video is actually drawn (panscan, zoom
+-- and window size included). Returns half of the free space and the shift
+-- limit, both in pixels, or nil if there is less than 1 px of free space.
+local function axis_room(a)
     local d = mp.get_property_native("osd-dimensions")
-    if not d or d.w <= 0 or d.h <= 0 then return 0 end
-    return math.max(0, (d[a.m1] or 0) + (d[a.m2] or 0))
-end
+    if not d or d.w <= 0 or d.h <= 0 then return nil end
 
--- video-align is a -1..1 fraction of the free space, so the pixel offset
--- must be reconverted whenever the free space changes.
-local function write_align(a, half)
-    a.last_written = a.offset / half
-    mp.set_property_number(a.prop, a.last_written)
-end
-
-local function apply_axis(a)
-    local free = free_pixels(a)
-    if free < 1 then return end
+    local free = (d[a.margin1] or 0) + (d[a.margin2] or 0)
+    if free < 1 then return nil end
 
     local half = free / 2
-    local limit = range_limit(half)
+    local limit = half
+    if opts.range > 0 then limit = math.min(opts.range, half) end
+    return half, limit
+end
 
-    -- One-time random start: any non-zero whole-pixel offset within the
-    -- limit, moving toward the center first. If there is less than 1 px of
-    -- room, wait until a later resize or file gives enough.
+-- The direction a shift heads in when it starts from `offset`.
+local function pick_direction(offset)
+    if opts.start_random_direction or offset == 0 then
+        return random_sign()
+    end
+    return (offset > 0) and -1 or 1  -- toward the center
+end
+
+-- The start offset for a new shift: the center, or a random non-zero
+-- whole-pixel offset within `limit`. Returns nil if there is less than
+-- 1 px to choose from, so the caller can wait for a later resize or file.
+local function pick_start_offset(limit)
+    if opts.start_centered then return 0 end
+
+    local max_pixels = math.floor(limit)
+    if max_pixels < 1 then return nil end
+    return random_sign() * math.random(max_pixels)
+end
+
+-- Starts (or restarts) the shift of an axis from `offset`.
+local function begin_shift(a, offset)
+    a.offset = offset
+    a.dir = pick_direction(offset)
+    a.start_pending = false
+end
+
+---------------------------------------------------------------------------
+-- Moving the video
+--
+-- The script never writes video-align without first checking whether the
+-- value still matches what it wrote last. A difference means the user moved
+-- the video (Ctrl+drag, Alt+Backspace), so the script adopts that position
+-- and leaves the video alone instead of overwriting it.
+---------------------------------------------------------------------------
+
+-- Adopts a manual move, if there is one, as the new position of the axis.
+-- Returns true if it did; the caller must then not touch the video.
+local function adopt_manual_move(a, half)
+    local v = mp.get_property_number(a.align_prop, 0)
+    if math.abs(v - a.last_written) < ALIGN_EPSILON then return false end
+
+    a.last_written = v
+    begin_shift(a, clamp(v * half, half))
+    return true
+end
+
+-- Writes the axis offset to mpv. video-align is a -1..1 fraction of the
+-- free space, so the pixel offset is reconverted on every call, which also
+-- keeps it correct when the window, aspect ratio, panscan or zoom changes.
+local function write_axis(a, half, limit)
     if a.start_pending then
-        local n = math.floor(limit)
-        if n >= 1 then
-            a.offset = math.random(n) * (math.random() < 0.5 and -1 or 1)
-            a.dir = (a.offset > 0) and -1 or 1
-            a.start_pending = false
-        end
+        local start_offset = pick_start_offset(limit)
+        if start_offset then begin_shift(a, start_offset) end
     end
 
     -- Only the screen edge clamps here; a manual position beyond `range`
     -- is allowed and walks back on its own.
-    a.offset = math.max(-half, math.min(half, a.offset))
-    write_align(a, half)
+    a.offset = clamp(a.offset, half)
+    a.last_written = a.offset / half
+    mp.set_property_number(a.align_prop, a.last_written)
 end
 
-local function apply()
-    if not opts.enabled then return end
-    for _, a in ipairs(axes) do apply_axis(a) end
+-- Moves one pixel, and turns around when the limit is reached. A position
+-- beyond the limit that is heading toward the center keeps going until it
+-- reaches the opposite limit.
+local function advance(a, limit)
+    a.offset = a.offset + a.dir
+
+    local reached_limit = (a.dir > 0 and a.offset >= limit)
+                       or (a.dir < 0 and a.offset <= -limit)
+    if reached_limit then
+        a.offset = a.dir * limit
+        a.dir = -a.dir
+    end
 end
 
 local function step_axis(a)
-    local free = free_pixels(a)
-    if free < 1 then return end
+    local half, limit = axis_room(a)
+    if not half then return end
+    if adopt_manual_move(a, half) then return end
 
-    -- Don't move until the random start has been chosen.
-    if a.start_pending then
-        apply_axis(a)
-        return
-    end
-
-    local limit = range_limit(free / 2)
-
-    -- Direction-aware bounce: a position beyond the limit that is heading
-    -- toward the center keeps going until it reaches the opposite limit.
-    a.offset = a.offset + a.dir
-    if a.dir > 0 and a.offset >= limit then
-        a.offset = limit
-        a.dir = -1
-    elseif a.dir < 0 and a.offset <= -limit then
-        a.offset = -limit
-        a.dir = 1
-    end
-
-    apply_axis(a)
+    if not a.start_pending then advance(a, limit) end
+    write_axis(a, half, limit)
 end
 
--- Runs while paused too, since a frozen frame is the worst case for burn-in.
-local timer = mp.add_periodic_timer(opts.interval, function()
-    if not opts.enabled then return end
+local function step()
     for _, a in ipairs(axes) do step_axis(a) end
-end)
-
--- An align value we didn't write is a manual move: adopt it as the new
--- offset, head toward the center (random direction if exactly centered),
--- and restart the interval so the first step comes a full interval later.
-for _, a in ipairs(axes) do
-    mp.observe_property(a.prop, "number", function(_, v)
-        if not opts.enabled or v == nil then return end
-        -- mpv stores video-align as a 32-bit float, so what we read back
-        -- differs slightly from what we wrote. 1e-6 is far above that
-        -- rounding error and far below a one-pixel manual move.
-        if math.abs(v - a.last_written) < 1e-6 then return end
-        a.last_written = v
-
-        local free = free_pixels(a)
-        if free < 1 then
-            -- No room: align has no visible effect on this axis, so only
-            -- honor a reset (Alt+Backspace); anything else keeps the
-            -- stored offset.
-            if v ~= 0 then return end
-            a.offset = 0
-        else
-            local half = free / 2
-            a.offset = math.max(-half, math.min(half, v * half))
-        end
-        a.start_pending = false
-
-        if a.offset > 0 then
-            a.dir = -1
-        elseif a.offset < 0 then
-            a.dir = 1
-        else
-            a.dir = (math.random() < 0.5) and -1 or 1
-        end
-
-        timer:kill()
-        timer:resume()
-    end)
 end
 
--- Keep the same pixel offsets when the free space changes (window resize,
--- fullscreen, new file, panscan or zoom changes).
+---------------------------------------------------------------------------
+-- Timer (the shifting runs while paused too, since a frozen frame is the
+-- worst case for burn-in)
+---------------------------------------------------------------------------
+
+local timer = nil
+local timer_running = false
+
+if shifting then
+    timer = mp.add_periodic_timer(opts.interval, step)
+    timer:stop()  -- stays off until an axis has room to move
+end
+
+-- stop() keeps the elapsed time, so a brief loss of room (such as between
+-- two files) doesn't reset the interval.
+local function set_timer_running(running)
+    if not timer or running == timer_running then return end
+
+    timer_running = running
+    if running then timer:resume() else timer:stop() end
+end
+
+local function any_axis_has_room()
+    for _, a in ipairs(axes) do
+        if axis_room(a) then return true end
+    end
+    return false
+end
+
+---------------------------------------------------------------------------
+-- Reacting to changes: window resize, fullscreen, new file, panscan, zoom,
+-- or a manual move. The pixel offsets are kept, and the timer only runs
+-- while there is room to move.
+---------------------------------------------------------------------------
+
+local function apply_axis(a)
+    local half, limit = axis_room(a)
+    if not half then return end
+    if adopt_manual_move(a, half) then return end
+
+    write_axis(a, half, limit)
+end
+
+local function apply()
+    for _, a in ipairs(axes) do apply_axis(a) end
+    set_timer_running(any_axis_has_room())
+end
+
 mp.observe_property("osd-dimensions", "native", apply)
 mp.observe_property("video-params", "native", apply)
 mp.observe_property("panscan", "number", apply)
+
+-- With the dynamic shifting off (interval <= 0), every new file gets a fresh start
+-- position: re-arm the start when a file begins, and pick it once the video
+-- is configured, so the free space of the new video is known. A move made
+-- during the previous file is forgotten rather than adopted.
+if not shifting then
+    mp.register_event("start-file", function()
+        for _, a in ipairs(axes) do
+            a.last_written = mp.get_property_number(a.align_prop, 0)
+            a.start_pending = true
+        end
+    end)
+    mp.register_event("video-reconfig", apply)
+end
