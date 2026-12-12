@@ -2,7 +2,8 @@
 
 A mpv lua script that shifts the video around to reduce the risk of pillarbox or letterbox burn-in on OLED displays.
 
-When watching 16:9 videos on a "21:9" ultrawide monitor, 21:9 on a 16:9, or 4:3 on both (or any arbitrary mismatched aspect ratios) the video is surrounded by black bars, this script moves the video 1 pixel at a time so the edges of the black bars don't stay in one place and create burn-in.
+When watching 16:9 videos on a "21:9" ultrawide monitor, 21:9 on a 16:9, or 4:3 on both (or any arbitrary mismatched aspect ratios) the video is surrounded by black bars,
+this script moves the video 1 pixel at a time so the edges of the black bars don't stay in one place and create burn-in.
 
 (This script does nothing if you're watching a video with the same aspect ratio as your monitor, like 16:9 videos on a 16:9 screen.)
 
@@ -54,9 +55,11 @@ start_random_direction=no
 ```
 Or add `script-opts-append=oled-shift-range=100` for example to your `mpv.conf` if you only want to change one thing.
 
-One full sweep of the range takes `2 x range x interval` seconds. With the defaults that is 100 minutes, around the average length of a movie.
+One full sweep of the range takes `2 x range x interval` seconds.
+With the defaults that is 100 minutes, around the average length of a movie.
 
-To test how it works, run: `mpv --script-opts=oled-shift-interval=0.1 video.mkv` (you can use `--idle` instead  of `video.mkv` to drag and drop a file instead)
+To test how it works, run: `mpv --script-opts=oled-shift-interval=0.1 video.mkv`
+(you can use `--idle` instead  of `video.mkv` to drag and drop a file instead)
 
 ## How it works
 
@@ -64,4 +67,5 @@ mpv's `video-align-x` / `video-align-y` properties position the video inside the
 
 ## Disclaimer
 
-I'm not a developer, this all mostly vibe coded. I've only tested it on Linux with a 3440x1440 monitor horizontally and a 1440p monitor vertically.
+I'm not a developer, this all mostly vibe coded.
+I've only tested it on Linux with a 3440x1440 monitor horizontally and a 1440p monitor vertically.
